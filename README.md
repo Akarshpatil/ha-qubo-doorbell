@@ -107,7 +107,9 @@ If MediaMTX is not running, the integration automatically falls back to Qubo Clo
 
 1. In Home Assistant, navigate to **Settings** -> **Devices & Services**.
 2. Click **Add Integration** and search for **Qubo**.
-3. Enter your Qubo account email address and password.
+3. Choose how you sign in to the Qubo app:
+   - **Email and password**: enter them.
+   - **Phone number and OTP**: enter the number you use in the Qubo app (country code defaults to +91), then the code Qubo texts you. Home Assistant keeps a sign-in that lasts about six months; when it runs out, Home Assistant asks you for a new code. Your Qubo profile needs an email address on it for the lasting sign-in.
 4. Your Doorbell and Smart Lock entities will be discovered and added automatically.
 
 ---
@@ -151,7 +153,7 @@ python3 p2p_streamer.py \
   --rtsp-target "rtsp://127.0.0.1:8554/qubo_local"
 ```
 
-All credentials, tokens, and camera UUIDs can also be auto-loaded directly from an existing Home Assistant installation by providing `--config-dir /path/to/ha/config`.
+All credentials, tokens, and camera UUIDs can also be auto-loaded directly from an existing Home Assistant installation by providing `--config-dir /path/to/ha/config`. Accounts that sign in by phone number have no password, so they must use `--config-dir`: the streamer then uses the sign-in Home Assistant keeps.
 
 ---
 

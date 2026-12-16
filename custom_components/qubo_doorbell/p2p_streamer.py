@@ -120,11 +120,18 @@ def auto_load_credentials(config_dir: str | None) -> dict[str, Any]:
     if not entry:
         raise RuntimeError("No 'qubo_doorbell' entry found in Home Assistant config.")
 
+    d = entry["data"]
+    is_phone = d.get("auth_method") == "phone"
     result: dict[str, Any] = {
-        "email": entry["data"]["email"],
-        "password": entry["data"]["password"],
-        "device_id": entry["data"].get("device_id") or "ha_p2p_bridge",
+        # The cache is keyed by this name: the email, or "phone:<isd><number>" (as in const.account_key)
+        "email": f"phone:{d.get('isd_code') or '+91'}{d.get('phone', '')}" if is_phone else d["email"],
+        # A phone account has no password; it renews from the tokens of its OTP sign-in
+        "password": None if is_phone else d["password"],
+        "device_id": d.get("device_id") or "ha_p2p_bridge",
         "config_dir": cfg_dir,
+        "seed_tokens": {
+            k: d.get(k) for k in ("access_token", "refresh_token", "user_uuid", "expires_at")
+        } if is_phone else None,
     }
 
     # Attempt to read device_uuid from core.device_registry
@@ -135,7 +142,7 @@ def auto_load_credentials(config_dir: str | None) -> dict[str, Any]:
                 dev_data = json.load(df)
             for dev in dev_data.get("data", {}).get("devices", []):
                 model = dev.get("model", "") or ""
-                if "HCD04" in model or "Doorbell" in model or "Camera" in model:
+                if "HCD" in model.upper() or "Doorbell" in model or "Camera" in model:
                     for ident in dev.get("identifiers", []):
                         if len(ident) == 2 and ident[0] == "qubo_doorbell":
                             result["device_uuid"] = ident[1]
@@ -152,7 +159,7 @@ class QuboP2PStreamer:
     def __init__(
         self,
         email: str,
-        password: str,
+        password: str | None,
         device_id: str,
         unit_uuid: str | None = None,
         device_uuid: str | None = None,
@@ -162,9 +169,12 @@ class QuboP2PStreamer:
         rtp_video_port: int = DEFAULT_RTP_VIDEO_PORT,
         rtp_audio_port: int = DEFAULT_RTP_AUDIO_PORT,
         config_dir: str | None = None,
+        seed_tokens: dict[str, Any] | None = None,
     ) -> None:
         self.email = email
         self.password = password
+        # Phone-OTP accounts: tokens from the Home Assistant entry, used when the cache has none
+        self.seed_tokens = seed_tokens or {}
         self.device_id = device_id
         self.unit_uuid = unit_uuid
         self.device_uuid = device_uuid
@@ -303,6 +313,10 @@ class QuboP2PStreamer:
         self.out_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
         cache = self._load_cache()
+        if not cache.get("refresh_token"):
+            for k, v in self.seed_tokens.items():
+                if v and not cache.get(k):
+                    cache[k] = v
 
         if not self.unit_uuid and cache.get("unit_uuid"):
             self.unit_uuid = cache["unit_uuid"]
@@ -350,6 +364,11 @@ class QuboP2PStreamer:
                     _LOGGER.debug("Refresh token renewal deferred: %s", err)
 
             if not token_renewed:
+                if not self.password:
+                    raise RuntimeError(
+                        "Qubo sign-in expired and this account signs in by phone: sign in again with a "
+                        "new code in Home Assistant (Settings -> Devices & services -> Qubo)"
+                    )
                 _LOGGER.info("Authenticating with Qubo Cloud via email login...")
                 payload = await auth.login_with_email(self.email, self.password, device_attribute="Home Assistant")
                 self._save_cache({
@@ -713,11 +732,13 @@ def main() -> None:
     device_uuid = args.device_uuid
     config_dir = args.config_dir
 
+    seed_tokens = None
     if not email or not password or not args.device_token:
         try:
             creds = auto_load_credentials(config_dir)
             email = email or creds["email"]
             password = password or creds["password"]
+            seed_tokens = creds.get("seed_tokens")
             if not args.device_token:
                 device_token = creds.get("device_id") or device_token
             device_uuid = device_uuid or creds.get("device_uuid")
@@ -739,6 +760,7 @@ def main() -> None:
         rtp_video_port=args.rtp_video_port,
         rtp_audio_port=args.rtp_audio_port,
         config_dir=config_dir,
+        seed_tokens=seed_tokens,
     )
 
     loop = asyncio.new_event_loop()
