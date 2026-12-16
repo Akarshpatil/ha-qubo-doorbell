@@ -3,11 +3,45 @@
     "step": {
       "user": {
         "title": "Qubo account",
+        "description": "How do you sign in to the Qubo app?",
+        "menu_options": {
+          "email": "Email and password",
+          "phone": "Phone number and OTP"
+        }
+      },
+      "email": {
+        "title": "Sign in with email",
         "description": "Sign in with the email and password you use in the Qubo app. The session appears in the Qubo app as \"Home Assistant\".",
         "data": {
           "email": "Email",
           "password": "Password"
         }
+      },
+      "phone": {
+        "title": "Sign in with your phone number",
+        "description": "Use the number you sign in to the Qubo app with. Qubo will text a one-time code to it. The session appears in the Qubo app as \"Home Assistant\".",
+        "data": {
+          "phone": "Phone number",
+          "isd_code": "Country code"
+        }
+      },
+      "otp": {
+        "title": "Enter the code",
+        "description": "Enter the code Qubo texted to {phone}.",
+        "data": {
+          "otp": "Code"
+        }
+      },
+      "profile": {
+        "title": "Choose the account",
+        "description": "This phone number has more than one Qubo account. Pick the one your doorbell is on.",
+        "data": {
+          "account": "Account"
+        }
+      },
+      "reauth_phone": {
+        "title": "Qubo sign-in expired",
+        "description": "Qubo will text a new code to {phone}."
       },
       "reauth_confirm": {
         "title": "Qubo sign-in expired",
@@ -20,11 +54,19 @@
     "error": {
       "invalid_auth": "Email or password is wrong.",
       "cannot_connect": "Could not reach the Qubo cloud.",
-      "unknown": "Unexpected error, check the logs."
+      "unknown": "Unexpected error, check the logs.",
+      "invalid_phone": "That doesn't look like a phone number.",
+      "otp_request_failed": "Qubo would not send a code to this number. Check it is the number you sign in to the Qubo app with.",
+      "invalid_otp": "That code is wrong or has expired."
     },
     "abort": {
       "already_configured": "This Qubo account is already added.",
-      "reauth_successful": "Signed in again."
+      "reauth_successful": "Signed in again.",
+      "no_refresh_token": "Qubo signed you in for one hour only, so Home Assistant could not stay signed in. Add an email address to your Qubo profile in the app, then try again.",
+      "sign_in_failed": "Qubo accepted the code, but the sign-in could not be finished. Check the logs.",
+      "wrong_account": "That code signed in to a different Qubo account from the one this entry uses.",
+      "cannot_connect": "Could not reach the Qubo cloud.",
+      "unknown": "Unexpected error, check the logs."
     }
   },
   "options": {

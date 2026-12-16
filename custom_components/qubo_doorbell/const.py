@@ -3,6 +3,30 @@
 DOMAIN = "qubo_doorbell"
 CONF_DEVICE_ID = "device_id"
 SIGNAL_EVENT = f"{DOMAIN}_event"
+
+# How the account signs in. Entries made before phone sign-in existed have no
+# auth_method and sign in with email + password.
+CONF_AUTH_METHOD = "auth_method"
+AUTH_EMAIL = "email"
+AUTH_PHONE = "phone"
+CONF_PHONE = "phone"
+CONF_ISD_CODE = "isd_code"
+DEFAULT_ISD_CODE = "+91"
+# A phone account has no password: its entry keeps the tokens from the OTP sign-in,
+# and the refresh token (about 179 days) renews the session.
+CONF_ACCESS_TOKEN = "access_token"
+CONF_REFRESH_TOKEN = "refresh_token"
+CONF_USER_UUID = "user_uuid"
+CONF_EXPIRES_AT = "expires_at"
+# The label the session gets in the Qubo app under Account -> Logged-in devices
+DEVICE_ATTRIBUTE = "Home Assistant"
+
+
+def account_key(data: dict) -> str:
+    """Name the account in the shared token cache: its email, or its phone number."""
+    if data.get(CONF_AUTH_METHOD) == AUTH_PHONE:
+        return f"phone:{data.get(CONF_ISD_CODE) or DEFAULT_ISD_CODE}{data.get(CONF_PHONE, '')}"
+    return str(data.get("email") or "")
 EVENT_QUBO = "qubo_event"
 RING_KEYWORDS = ("bell", "ring", "press", "call", "visitor", "vdb")
 RING_ON_SECONDS = 15

@@ -18,7 +18,21 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dis
 from homeassistant.helpers.event import async_track_time_interval
 from qubopy import QuboAuth, QuboAuthError, QuboClient, QuboConnectionError, QuboMqttListener
 
-from .const import CONF_DEVICE_ID, DOMAIN, EVENT_QUBO, MAX_EVENT_LOG, SIGNAL_EVENT
+from .const import (
+    AUTH_PHONE,
+    CONF_ACCESS_TOKEN,
+    CONF_AUTH_METHOD,
+    CONF_DEVICE_ID,
+    CONF_EXPIRES_AT,
+    CONF_REFRESH_TOKEN,
+    CONF_USER_UUID,
+    DEVICE_ATTRIBUTE,
+    DOMAIN,
+    EVENT_QUBO,
+    MAX_EVENT_LOG,
+    SIGNAL_EVENT,
+    account_key,
+)
 from .entity import is_camera_like
 from .motion import MotionCapture
 
@@ -121,12 +135,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     auth = QuboAuth(device_id=entry.data[CONF_DEVICE_ID], session=session)
     cache_file = hass.config.path(".storage", "qubo_p2p_cache.json")
     authenticated = False
+    key = account_key(entry.data)
+    is_phone = entry.data.get(CONF_AUTH_METHOD) == AUTH_PHONE
 
     def _read_cache_sync() -> dict[str, Any]:
         if os.path.isfile(cache_file):
             try:
                 with open(cache_file, "r") as f:
-                    return json.load(f)
+                    data = json.load(f)
+                # Ignore a cache left by a different Qubo account
+                if isinstance(data, dict) and data.get("email") in (None, "", key):
+                    return data
             except Exception:
                 pass
         return {}
@@ -137,6 +156,58 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 json.dump(data_to_write, f, indent=2)
         except Exception as err:
             _LOGGER.debug("Could not write cache file: %s", err)
+
+    # Save every token refresh, so a restart (or the P2P streamer) picks up the newest tokens.
+    # A phone account has no password to fall back on, so this is how it stays signed in.
+    orig_refresh = auth.refresh_session
+
+    async def _refresh_and_save(*args: Any, **kwargs: Any) -> Any:
+        tok = await orig_refresh(*args, **kwargs)
+        cache = await hass.async_add_executor_job(_read_cache_sync)
+        cache.update({
+            "access_token": tok.access_token,
+            "refresh_token": tok.refresh_token,
+            "user_uuid": tok.user_uuid,
+            "expires_at": tok.expires_at,
+            "email": key,
+        })
+        await hass.async_add_executor_job(_write_cache_sync, cache)
+        return tok
+
+    auth.refresh_session = _refresh_and_save
+
+    async def _async_sign_in(force_refresh: bool = False) -> Any:
+        """Sign in again: email accounts with their password, phone accounts with a refresh token."""
+        if not is_phone:
+            return await auth.login_with_email(
+                entry.data[CONF_EMAIL], entry.data[CONF_PASSWORD], device_attribute=DEVICE_ATTRIBUTE
+            )
+        # Try the newest refresh token first: the cache's, then the one from the OTP sign-in.
+        cache = await hass.async_add_executor_job(_read_cache_sync)
+        sources: list[Any] = []
+        for src in (cache, entry.data):
+            if src.get(CONF_REFRESH_TOKEN) and all(
+                s[CONF_REFRESH_TOKEN] != src[CONF_REFRESH_TOKEN] for s in sources
+            ):
+                sources.append(src)
+        if not sources:
+            raise QuboAuthError("No Qubo refresh token stored; sign in again with a new code")
+        last_err: QuboAuthError | None = None
+        for src in sources:
+            expires_at = float(src.get(CONF_EXPIRES_AT) or 0)
+            tok = auth.set_tokens(
+                access_token=src.get(CONF_ACCESS_TOKEN) or "",
+                refresh_token=src[CONF_REFRESH_TOKEN],
+                user_uuid=src.get(CONF_USER_UUID) or entry.data.get(CONF_USER_UUID, ""),
+                expires_at=expires_at,
+            )
+            if not force_refresh and tok.access_token and expires_at - time.time() > 300:
+                return tok
+            try:
+                return await auth.refresh_session(failed_token=tok.access_token)
+            except QuboAuthError as err:
+                last_err = err
+        raise last_err  # type: ignore[misc]
 
     # 1. Attempt fast session restoration from shared persistent cache
     cdata = await hass.async_add_executor_job(_read_cache_sync)
@@ -170,16 +241,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if not authenticated:
         try:
-            tok = await auth.login_with_email(
-                entry.data[CONF_EMAIL], entry.data[CONF_PASSWORD], device_attribute="Home Assistant"
-            )
+            tok = await _async_sign_in()
             cdata = await hass.async_add_executor_job(_read_cache_sync)
             cdata.update({
                 "access_token": tok.access_token,
                 "refresh_token": tok.refresh_token,
                 "user_uuid": tok.user_uuid,
                 "expires_at": tok.expires_at,
-                "email": entry.data[CONF_EMAIL],
+                "email": key,
             })
             await hass.async_add_executor_job(_write_cache_sync, cdata)
         except QuboAuthError as err:
@@ -222,16 +291,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async def _on_auth_failure() -> None:
         _LOGGER.warning("Qubo session expired; re-logging in")
         try:
-            tok = await auth.login_with_email(
-                entry.data[CONF_EMAIL], entry.data[CONF_PASSWORD], device_attribute="Home Assistant"
-            )
+            tok = await _async_sign_in(force_refresh=True)
             cdata = await hass.async_add_executor_job(_read_cache_sync)
             cdata.update({
                 "access_token": tok.access_token,
                 "refresh_token": tok.refresh_token,
                 "user_uuid": tok.user_uuid,
                 "expires_at": tok.expires_at,
-                "email": entry.data[CONF_EMAIL],
+                "email": key,
             })
             await hass.async_add_executor_job(_write_cache_sync, cdata)
             _LOGGER.info("Qubo re-login succeeded")
